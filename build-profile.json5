@@ -1,0 +1,56 @@
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "material": {
+          "storeFile": "debug_ec_chain.p12",
+          "storePassword": "000000185DE5964B3CEB3E8770C5B58FB41F4E7AA32FA46283F436A0DADD37FBB4141E5BA1AB1DB7",
+          "keyAlias": "debugKey",
+          "keyPassword": "00000018CEB8FD055C9407BA9581290415B05B27433A1C00B5046600E5590A31E077216AFCCC14CD",
+          "signAlg": "SHA256withECDSA",
+          "profile": "cardDebug.p7b",
+          "certpath": "My-Card.cer"
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "compileSdkVersion": 23,
+        "compatibleSdkVersion": 23,
+        "targetSdkVersion": 23,
+        "runtimeOS": "OpenHarmony",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

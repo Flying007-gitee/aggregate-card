@@ -1,0 +1,36 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "聚合卡片"
+    },
+    {
+      "name": "entry_desc",
+      "value": "桌面聚合卡片应用"
+    },
+    {
+      "name": "form_label",
+      "value": "聚合卡片"
+    },
+    {
+      "name": "form_desc",
+      "value": "显示时间、天气、日历和步数的2×4桌面卡片"
+    },
+    {
+      "name": "permission_calendar_reason",
+      "value": "用于读取今日日程显示在卡片上"
+    },
+    {
+      "name": "permission_internet_reason",
+      "value": "用于获取实时天气信息"
+    },
+    {
+      "name": "permission_motion_reason",
+      "value": "用于读取步数显示在卡片上"
+    },
+    {
+      "name": "permission_calendar_write_reason",
+      "value": "用于将新建日程写入系统日历"
+    }
+  ]
+}

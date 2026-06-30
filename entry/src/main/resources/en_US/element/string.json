@@ -1,0 +1,36 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "AggregateCard"
+    },
+    {
+      "name": "entry_desc",
+      "value": "Desktop aggregation card app"
+    },
+    {
+      "name": "entryability_desc",
+      "value": "Main ability"
+    },
+    {
+      "name": "form_label",
+      "value": "Aggregate Card"
+    },
+    {
+      "name": "form_desc",
+      "value": "A 2×4 card showing time, weather, calendar and steps"
+    },
+    {
+      "name": "permission_calendar_reason",
+      "value": "Read today's calendar events to display on card"
+    },
+    {
+      "name": "permission_internet_reason",
+      "value": "Fetch real-time weather data"
+    },
+    {
+      "name": "permission_motion_reason",
+      "value": "Read step count to display on card"
+    }
+  ]
+}

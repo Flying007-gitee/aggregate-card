@@ -1,0 +1,18 @@
+# 构建产物
+build/
+.hvigor/
+*.hap
+*.hsp
+*.har
+
+# IDE
+.idea/
+*.iml
+local.properties
+
+# Node
+node_modules/
+
+# 系统
+.DS_Store
+Thumbs.db

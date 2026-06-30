@@ -1,0 +1,60 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "聚合卡片"
+    },
+    {
+      "name": "entry_desc",
+      "value": "桌面聚合卡片应用"
+    },
+    {
+      "name": "entryability_desc",
+      "value": "主Ability"
+    },
+    {
+      "name": "form_label",
+      "value": "聚合卡片"
+    },
+    {
+      "name": "form_desc",
+      "value": "显示时间、天气、日历和步数的聚合卡片"
+    },
+    {
+      "name": "permission_calendar_reason",
+      "value": "用于读取今日日程并显示在卡片上"
+    },
+    {
+      "name": "permission_internet_reason",
+      "value": "用于获取实时天气信息"
+    },
+    {
+      "name": "permission_motion_reason",
+      "value": "用于读取步数并在卡片上显示"
+    },
+    {
+      "name": "permission_location_reason",
+      "value": "用于获取当前位置的天气信息"
+    },
+    {
+      "name": "permission_calendar_write_reason",
+      "value": "用于将新建日程写入系统日历"
+    },
+    {
+      "name": "weather_sunny",
+      "value": "晴"
+    },
+    {
+      "name": "weather_cloudy",
+      "value": "多云"
+    },
+    {
+      "name": "weather_rainy",
+      "value": "雨"
+    },
+    {
+      "name": "no_events",
+      "value": "今日无日程"
+    }
+  ]
+}

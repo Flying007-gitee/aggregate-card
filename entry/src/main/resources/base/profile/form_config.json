@@ -1,0 +1,21 @@
+{
+  "forms": [
+    {
+      "name": "AggregateCard",
+      "displayName": "$string:form_label",
+      "description": "$string:form_desc",
+      "src": "./ets/widget/WidgetCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 320,
+        "autoDesignWidth": true
+      },
+      "colorMode": "auto",
+      "isDefault": true,
+      "updateEnabled": true,
+      "updateDuration": 30,
+      "defaultDimension": "2*4",
+      "supportDimensions": ["2*4"]
+    }
+  ]
+}
