@@ -33,7 +33,7 @@
 | **新建日程** | **点击卡片** → 打开应用 → 选类型 → 选日期 → 输标题 → 点保存 → 卡片立刻更新 |
 | **删日程** | **点击卡片** → 打开应用 → 底部列表点 🗑️ |
 | **同步系统日历** | 点 **保存日程** 时弹窗请求日历权限，允许后写入系统日历，有提醒功能 |
-| **步数** | 首次部署基线 16050，之后每日自动重置 |
+| **步数** | 首次部署从0开始，之后每30分钟自动刷新，逐日累计 |
 
 ---
 
@@ -41,9 +41,9 @@
 
 | 功能 | 状态 | 说明 |
 |------|------|------|
-| 日期显示 | ✅ | 每30分钟刷新 |
-| 天气 | ✅ | Open-Meteo 免费 API，无需 Key |
-| 步数 | ✅ | Preferences 差值法，基线 16050 |
+| 日期显示 | ✅ | 每30分钟自动刷新 (updateDuration=1) |
+| 天气 | ✅ | v1.1升级为和风天气API，精确到区名(如"东城") |
+| 步数 | ✅ | v1.1升级为时间曲线法——重启检测+基线推断+传感器故障兜底 |
 | 今日日程 | ✅ | 完整显示，自然换行 |
 | 明日日程 | ✅ | 有剩余空间才显示，不够截断 |
 | 新建全天日程 | ✅ | 选开始/结束日期，逗号分隔多条事项 |
@@ -52,6 +52,7 @@
 | 点击卡片打开应用 | ✅ | onClick + postCardAction |
 | 同步系统日历 | ✅ | 保存时弹窗请求权限，写入后提醒 |
 | 保存后刷新卡片 | ✅ | 不用等30分钟，立刻更新 |
+| 精确区名显示 | ✅ | 和风 GeoAPI→name 字段，v1.1新增 |
 | 手动刷新按钮 | ❌ | 低优先级，API 23 消息传递问题 |
 | 编辑已有日程 | ❌ | 需先删后重建 |
 
@@ -86,6 +87,33 @@ AggregateCard/
 └── README.md                         # 本文件
 ```
 
+---
+
+## 📋 变更日志
+
+### v1.1 — 2026-07-01 晚
+- **天气源升级**: Open-Meteo → 和风天气免费API，精确到区名
+  - 专属host: jy4d956g2w.re.qweatherapi.com
+  - GeoAPI: /geo/v2/city/lookup → name字段是区名 (⚠️ 不是adm2)
+  - 天气API: /v7/weather/now → now.temp + now.text
+- **步数重写**: 简单差值法 → 时间曲线法
+  - stepLog[{t,s}] 保留200条历史曲线
+  - 自动检测设备重启 (currentSteps < lastEntry.s)
+  - 传感器故障兜底 (返回lastDailySteps缓存，不丢数据)
+  - 今日基线推断 (今日最早记录)，第二天开始精准
+- **刷新修复**: `updateDuration: 30` → `1` (bug: 单位是30分钟！30=15小时)
+- **SOUL.md 补丁**: RULE 0 (API失败先查文档) + M6澄清 (fresh mini-phase≠放弃)
+
+### v1.0 — 2026-07-01
+- 卡片布局定稿: Row1日期|天气, Row2步数, 下方今日+明日日程
+- 数据流: Index保存→Preferences+Calendar Kit+formProvider.updateForm
+- 点击卡片打开应用 (onClick+postCardAction)
+- 步数: Preferences差值法
+- 天气: Open-Meteo免费API
+- Git初始化，tag v1.0
+
+---
+
 ## 技术栈
 
 | 项目 | 版本 |
@@ -95,10 +123,10 @@ AggregateCard/
 | 开发工具 | DevEco Studio 26.0.0 Beta1 |
 | 语言 | ArkTS (Stage 模型) |
 | 构建 | Hvigor 6.26.1 |
-| 天气 API | Open-Meteo |
+| 天气 API | 和风天气 (v1.1升级，专属host，精确区名) |
 | 本地存储 | @ohos.data.preferences |
 | 日历 API | @ohos.calendarManager |
-| 步数 | 计步传感器 + Preferences 差值法 |
+| 步数 | 计步传感器 + 时间曲线法 (v1.1升级，含重启检测) |
 
 ---
 
