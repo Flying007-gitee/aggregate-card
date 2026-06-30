@@ -106,10 +106,10 @@ AggregateCard/
 
 本项目用 Git 管理里程碑版本。当前锚点：
 
-```
-commit 07cfc68 (HEAD -> master, tag: v1.0)
-🎯 里程碑 v1.0 — AggregateCard 定稿版
-```
+| 标签 | 提交 | 说明 |
+|------|------|------|
+| **v1.1** | b9d4d1d | 和风天气API(准确区名) + 时间曲线步数(鲁棒异常检测) + 30分钟定时刷新 |
+| v1.0 | 07cfc68 | 里程碑 v1.0 — AggregateCard 定稿版 |
 
 ### 常用操作
 
