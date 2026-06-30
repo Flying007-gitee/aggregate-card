@@ -102,4 +102,27 @@ AggregateCard/
 
 ---
 
+## Git 版本锚点
+
+本项目用 Git 管理里程碑版本。当前锚点：
+
+```
+commit 07cfc68 (HEAD -> master, tag: v1.0)
+🎯 里程碑 v1.0 — AggregateCard 定稿版
+```
+
+### 常用操作
+
+| 操作 | 终端命令 | DevEco Studio UI |
+|------|----------|------------------|
+| **存档新版本** | `git add . && git commit -m "说明"` | 右键项目 → Git → Commit Directory |
+| **打标签** | `git tag v1.1` | — |
+| **回退到 v1.0** | `git checkout v1.0` | 右下角 Git:master → Tags → v1.0 → Checkout |
+| **切回主分支** | `git checkout master` | 右下角 Git:master → master |
+| **查看所有标签** | `git tag` | — |
+
+⚠️ `git checkout v1.0` 后如果想修改，记得先切回 `master` 再改，或直接在 `v1.0` 上修改后 `git add && git commit`（相当于从该标签拉出一个新分支）。
+
+---
+
 *Made with ❤️ for OpenHarmony community — 点击卡片即可管理日程*
