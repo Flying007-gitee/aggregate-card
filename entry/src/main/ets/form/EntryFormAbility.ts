@@ -32,11 +32,15 @@ import { BusinessError } from '@ohos.base';
 // ===== 配置区：改为你所在城市 =====
 const LATITUDE = 39.9042;    // 纬度（北京）
 const LONGITUDE = 116.4074;  // 经度（北京）
+const DEFAULT_CITY = '北京';  // 定位查不到城市名时的兜底
+
+// 和风天气 API 配置
+const QWEATHER_HOST = 'jy4d956g2w.re.qweatherapi.com';
+const QWEATHER_KEY = 'ba18fba7cfe14540825bb8f02e5c0ef6';
 
 const PREFERENCES_NAME = 'aggregate_card_prefs';
 const KEY_STEP_BASELINE = 'stepBaseline';
 const KEY_STEP_DATE = 'stepBaselineDate';
-const INITIAL_STEP_BASELINE = 15000; // 卡片首次部署时的累计步数
 
 export default class EntryFormAbility extends FormExtensionAbility {
   // 格式化当前日期（不含具体时间）
@@ -58,13 +62,12 @@ export default class EntryFormAbility extends FormExtensionAbility {
     return `${month}月${day}日 周${wd}`;
   }
 
-  // 获取当日步数（用 preferences 差值法）
+  // 获取当日步数（时间曲线法：记录每次 readings 的时间+累计值，鲁棒检测异常）
   private async getDailyStepCount(): Promise<number> {
     try {
       const prefs = await dataPreferences.getPreferences(this.context, PREFERENCES_NAME);
-      const baseline = Number(await prefs.get(KEY_STEP_BASELINE, 0)) as number;
-      const baselineDate = String(await prefs.get(KEY_STEP_DATE, ''));
-      const todayStr = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+      const now = Date.now();
+      const todayStart = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00+08:00').getTime();
 
       // 获取当前累计步数
       const currentSteps = await new Promise<number>((resolve) => {
@@ -79,24 +82,69 @@ export default class EntryFormAbility extends FormExtensionAbility {
         setTimeout(() => resolve(0), 3000);
       });
 
-      // 第一次运行：用 16050 作为固定基线，并且直接算出今日步数
-      if (baseline === 0) {
-        await prefs.put(KEY_STEP_BASELINE, INITIAL_STEP_BASELINE);
-        await prefs.put(KEY_STEP_DATE, todayStr);
-        await prefs.flush();
-        return Math.max(0, currentSteps - INITIAL_STEP_BASELINE);
+      // 传感器未就绪 → 返回上次缓存值
+      if (currentSteps === 0) {
+        const lastLog = String(await prefs.get('stepLog', '[]'));
+        if (lastLog !== '[]') {
+          const log: Array<{t: number, s: number}> = JSON.parse(lastLog);
+          if (log.length > 0) {
+            // 返回上次记录的步数值（不至于丢失数据）
+            return Math.max(0, Number(await prefs.get('lastDailySteps', 0)));
+          }
+        }
+        return 0;
       }
 
-      // 跨天了：用当前累计值作为今日基线（0点后步数累计值）
-      if (baselineDate !== todayStr) {
-        await prefs.put(KEY_STEP_BASELINE, currentSteps);
-        await prefs.put(KEY_STEP_DATE, todayStr);
-        await prefs.flush();
-        return 0; // 新的一天从0重新累计
+      // 读取时间曲线 log: [{t: timestamp, s: cumulativeSteps}, ...]
+      const logStr = String(await prefs.get('stepLog', '[]'));
+      let log: Array<{t: number, s: number}> = JSON.parse(logStr);
+
+      // 检测设备重启：当前累计值 < 上次记录的累计值
+      const lastEntry = log.length > 0 ? log[log.length - 1] : null;
+      const rebooted = lastEntry !== null && currentSteps < lastEntry.s;
+
+      if (rebooted) {
+        // 清空旧日志，重新开始记录
+        hilog.warn(0x0000, 'AggregateCard', 'Device reboot detected (current=%{public}d < last=%{public}d), resetting step log',
+          currentSteps, lastEntry.s);
+        log = [];
       }
 
-      // 当日步数 = 当前累计 - 基线
+      // 追加本次读数
+      log.push({ t: now, s: currentSteps });
+
+      // 保留最近200条（约100小时数据，30分钟一次）
+      if (log.length > 200) log = log.slice(-200);
+      await prefs.put('stepLog', JSON.stringify(log));
+
+      // 找今日基线：今日最早的一条记录
+      let baseline = 0;
+      for (const entry of log) {
+        if (entry.t >= todayStart && entry.s > 0) {
+          baseline = entry.s;
+          break;
+        }
+      }
+
+      // 今日无记录（刚部署或刚重启后的第一个读数）
+      if (baseline === 0 && log.length > 0) {
+        // 用最早的一条记录作基线（第一次读数）
+        baseline = log[0].s;
+      }
+
+      // 兜底：本次读数就是基线（首次记录）
+      if (baseline === 0 || baseline > currentSteps) {
+        baseline = currentSteps;
+      }
+
+      // 保存基线到旧字段（兼容 Index.ets 无需修改）
+      await prefs.put(KEY_STEP_BASELINE, baseline);
+      await prefs.put(KEY_STEP_DATE, new Date().toISOString().slice(0, 10));
+
       const dailySteps = Math.max(0, currentSteps - baseline);
+      await prefs.put('lastDailySteps', dailySteps);
+      await prefs.flush();
+
       return dailySteps;
     } catch (err) {
       hilog.warn(0x0000, 'AggregateCard', 'Step count calc failed: %{public}s', JSON.stringify(err));
@@ -104,7 +152,7 @@ export default class EntryFormAbility extends FormExtensionAbility {
     }
   }
 
-  // 获取日程（从 Preferences 本地存储读取，避免 Calendar Kit 跨 context 读取问题）
+  // 获取日程（从 Preferences 本地存储读取）
   private async getAppCalendarEvents(): Promise<{ today: string[], tomorrow: string[] }> {
     const result = { today: [] as string[], tomorrow: [] as string[] };
     try {
@@ -121,14 +169,12 @@ export default class EntryFormAbility extends FormExtensionAbility {
 
           for (const event of stored) {
             if (event.startTime <= tomorrowStart && event.endTime >= todayStart) {
-              // 今日日程：事件在今天范围内
               const titles = String(event.title).split(/[,，]/).map((s: string) => s.trim()).filter((s: string) => s.length > 0);
               for (const t of titles) {
                 if (!result.today.includes(t)) result.today.push(t);
               }
             }
             if (event.startTime <= dayAfterStart && event.endTime >= tomorrowStart) {
-              // 明日日程
               const titles = String(event.title).split(/[,，]/).map((s: string) => s.trim()).filter((s: string) => s.length > 0);
               for (const t of titles) {
                 if (!result.tomorrow.includes(t)) result.tomorrow.push(t);
@@ -153,6 +199,16 @@ export default class EntryFormAbility extends FormExtensionAbility {
       const now = Date.now();
       // 缓存1小时内有效
       if (Number(lat) !== 0 && Number(ts) > 0 && (now - Number(ts)) < 3600000) {
+        const cachedCity = await prefs.get('cacheCity', '');
+        if (!cachedCity) {
+          try {
+            const addrs = await geoLocationManager.getAddressesFromLocation({ latitude: Number(lat), longitude: Number(lon) });
+            if (addrs && addrs.length > 0) {
+              await prefs.put('cacheCity', addrs[0].subAdministrativeArea || addrs[0].locality || '');
+              await prefs.flush();
+            }
+          } catch (_) { }
+        }
         return { lat: Number(lat), lon: Number(lon) };
       }
       // 请求定位
@@ -166,91 +222,120 @@ export default class EntryFormAbility extends FormExtensionAbility {
       try {
         const addresses = await geoLocationManager.getAddressesFromLocation({ latitude: lat2, longitude: lon2 });
         if (addresses && addresses.length > 0) {
-          const city = addresses[0].locality || '';
+          const locality = addresses[0].locality || '';
           const district = addresses[0].subAdministrativeArea || '';
-          await prefs.put('cacheCity', district || '');
+          await prefs.put('cacheCity', district || locality || '');
         }
       } catch (_) { }
       await prefs.flush();
       return { lat: lat2, lon: lon2 };
     } catch (err) {
       hilog.warn(0x0000, 'AggregateCard', 'Get location failed, using default: %{public}s', JSON.stringify(err));
+      try {
+        const prefs = await dataPreferences.getPreferences(this.context, PREFERENCES_NAME);
+        const addrs = await geoLocationManager.getAddressesFromLocation({ latitude: LATITUDE, longitude: LONGITUDE });
+        if (addrs && addrs.length > 0) {
+          await prefs.put('cacheCity', addrs[0].subAdministrativeArea || addrs[0].locality || '');
+          await prefs.flush();
+        }
+      } catch (_) { }
       return { lat: LATITUDE, lon: LONGITUDE };
     }
   }
 
-  // 获取天气（Open-Meteo，基于给定坐标）
-  private async getWeather(lat: number, lon: number): Promise<string> {
+  // 获取天气+城市（和风天气专属 host）
+  // ① /geo/v2/city/lookup → name 字段是区名 ② /v7/weather/now → 温度+文本
+  private async getWeather(lat: number, lon: number): Promise<{weather: string, city: string}> {
+    const locationStr = `${lon.toFixed(2)},${lat.toFixed(2)}`;
+
     try {
       const httpRequest = http.createHttp();
-      const url =
-        `https://api.open-meteo.com/v1/forecast?` +
-        `latitude=${lat}&longitude=${lon}` +
-        `&current=temperature_2m,weather_code,relative_humidity_2m` +
-        `&timezone=auto`;
-      const resp = await httpRequest.request(url, { method: http.RequestMethod.GET });
+
+      // 第一步：城市查询 → 拿区名（name 字段）
+      const cityUrl =
+        `https://${QWEATHER_HOST}/geo/v2/city/lookup?` +
+        `location=${locationStr}&key=${QWEATHER_KEY}`;
+      const cityResp = await httpRequest.request(cityUrl, { method: http.RequestMethod.GET });
+
+      let district = '';
+      if (cityResp.responseCode === 200) {
+        const cityData = JSON.parse(cityResp.result as string);
+        if (cityData.code === '200' && cityData.location && cityData.location.length > 0) {
+          // name="东城" adm1="北京市" → 优先用 name（区名）
+          district = cityData.location[0].name || '';
+        }
+      }
+
+      // 第二步：实时天气 → 拿温度+文本
+      const weatherUrl =
+        `https://${QWEATHER_HOST}/v7/weather/now?` +
+        `location=${locationStr}&key=${QWEATHER_KEY}`;
+      const weatherResp = await httpRequest.request(weatherUrl, { method: http.RequestMethod.GET });
       httpRequest.destroy();
 
-      if (resp.responseCode === 200) {
-        const data = JSON.parse(resp.result as string);
-        const current = data.current;
-        const temp = current.temperature_2m;
-        const wmoCode = current.weather_code;
-        const weatherText = this.wmoCodeToText(wmoCode);
-        return `${temp}°C ${weatherText}`;
+      if (weatherResp.responseCode === 200) {
+        const weatherData = JSON.parse(weatherResp.result as string);
+        if (weatherData.code === '200') {
+          const temp = weatherData.now.temp;
+          const text = weatherData.now.text;
+          const icon = this.qweatherIcon(text);
+          return {
+            weather: `${temp}°C ${icon} ${text}`,
+            city: district
+          };
+        }
       }
-      return '--°C';
+      return { weather: '--°C', city: district };
     } catch (err) {
       hilog.warn(0x0000, 'AggregateCard', 'Get weather failed: %{public}s', JSON.stringify(err));
-      return '--°C';
+      return { weather: '--°C', city: '' };
     }
   }
 
-  // WMO 天气代码转中文描述
-  private wmoCodeToText(code: number): string {
-    const map: Record<number, string> = {
-      0: '☀️ 晴', 1: '🌤️ 晴间多云', 2: '⛅ 多云', 3: '☁️ 阴',
-      45: '🌫️ 雾', 48: '🌫️ 雾凇',
-      51: '🌦️ 小毛毛雨', 53: '🌦️ 毛毛雨', 55: '🌦️ 大毛毛雨',
-      56: '🌦️ 冻毛毛雨', 57: '🌦️ 冻毛毛雨',
-      61: '🌧️ 小雨', 63: '🌧️ 中雨', 65: '🌧️ 大雨',
-      66: '🌧️ 冻雨', 67: '🌧️ 冻雨',
-      71: '🌨️ 小雪', 73: '🌨️ 中雪', 75: '🌨️ 大雪',
-      77: '🌨️ 雪粒',
-      80: '🌦️ 阵雨', 81: '🌦️ 中阵雨', 82: '🌦️ 大阵雨',
-      85: '🌨️ 小阵雪', 86: '🌨️ 大阵雪',
-      95: '⛈️ 雷暴', 96: '⛈️ 雷暴+冰雹', 99: '⛈️ 雷暴+冰雹'
+  // 和风天气文字 → emoji
+  private qweatherIcon(text: string): string {
+    const map: Record<string, string> = {
+      '晴': '☀️', '少云': '🌤️', '晴间多云': '🌤️',
+      '多云': '⛅', '阴': '☁️',
+      '小雨': '🌧️', '中雨': '🌧️', '大雨': '🌧️', '暴雨': '🌧️',
+      '雷阵雨': '⛈️', '雷阵雨伴有冰雹': '⛈️',
+      '小雪': '🌨️', '中雪': '🌨️', '大雪': '🌨️',
+      '雾': '🌫️', '霾': '🌫️', '扬沙': '🌫️', '沙尘暴': '🌫️',
+      '阵雨': '🌦️', '毛毛雨': '🌦️'
     };
-    return map[code] || '🌤️';
+    return map[text] || '🌤️';
   }
 
   // 组装所有卡片数据
   private async buildCardData(): Promise<Record<string, string>> {
     const loc = await this.getCachedLocation();
-    const [events, steps, weather] = await Promise.all([
+    const [events, steps, weatherResult] = await Promise.all([
       this.getAppCalendarEvents(),
       this.getDailyStepCount(),
       this.getWeather(loc.lat, loc.lon),
     ]);
 
-    // 今日日程格式化（紧凑横排，用 · 分隔）
     const todayText = events.today.length > 0
       ? events.today.map(e => `· ${e}`).join('  ')
       : '暂无日程';
 
-    // 明日日程格式化（紧凑横排）
     const tomorrowText = events.tomorrow.length > 0
       ? events.tomorrow.map(e => `· ${e}`).join('  ')
       : '';
 
     const stepFormatted = steps.toLocaleString('zh-CN');
 
-    // 保存当前天气、步数、城市到 Preferences
+    // 保存区名到 Preferences（供 Index.ets refreshCard 使用）
     const prefs2 = await dataPreferences.getPreferences(this.context, PREFERENCES_NAME);
-    const city = await prefs2.get('cacheCity', '');
+    if (weatherResult.city) {
+      await prefs2.put('cacheCity', weatherResult.city);
+    }
+    const cityName = weatherResult.city || DEFAULT_CITY;
+    const displayCity = cityName ? '  ' + cityName : '';
+
     const cardData = {
       'date': this.getFormattedDate(),
-      'weather': weather + (city ? '  ' + String(city) : ''),
+      'weather': weatherResult.weather + displayCity,
       'stepText': `${stepFormatted} 步`,
       'calendar': todayText,
       'calendarTomorrow': tomorrowText,
@@ -280,7 +365,6 @@ export default class EntryFormAbility extends FormExtensionAbility {
       const params = want.parameters as Record<string, Object>;
       const formId = params['ohos.extra.param.key.formIdentity'] as string;
       if (formId) {
-        // 保存 formId 到 ApplicationContext（供 Index.ets 刷新卡片用）
         dataPreferences.getPreferences(this.context.getApplicationContext(), PREFERENCES_NAME).then((prefs) => {
           prefs.put('activeFormId', formId).then(() => prefs.flush()).catch(() => {});
         }).catch(() => {});
@@ -301,7 +385,6 @@ export default class EntryFormAbility extends FormExtensionAbility {
           hilog.error(0x0000, 'AggregateCard', 'Update form failed: %{public}s', JSON.stringify(err));
         });
     }).catch(() => {
-      // 数据获取失败时至少更新日期
       formProvider.updateForm(formId, formBindingData.createFormBindingData({ 'date': this.getFormattedDate() }))
         .catch(() => {});
     });
