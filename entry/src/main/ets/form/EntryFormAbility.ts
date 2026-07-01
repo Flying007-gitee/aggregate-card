@@ -62,94 +62,111 @@ export default class EntryFormAbility extends FormExtensionAbility {
     return `${month}月${day}日 周${wd}`;
   }
 
-  // 获取当日步数（时间曲线法：记录每次 readings 的时间+累计值，鲁棒检测异常）
+  // 获取当日步数（用户输入初始值优先，时间曲线法兜底）
   private async getDailyStepCount(): Promise<number> {
     try {
       const prefs = await dataPreferences.getPreferences(this.context, PREFERENCES_NAME);
       const now = Date.now();
-      const todayStart = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00+08:00').getTime();
+      const todayStr = new Date().toISOString().slice(0, 10);
 
-      // 获取当前累计步数
-      const currentSteps = await new Promise<number>((resolve) => {
-        try {
-          sensor.once(sensor.SensorId.PEDOMETER, (data: sensor.PedometerResponse) => {
-            resolve(data.steps || 0);
-          });
-        } catch (err) {
-          hilog.warn(0x0000, 'AggregateCard', 'Get pedometer failed: %{public}s', JSON.stringify(err));
-          resolve(0);
-        }
-        setTimeout(() => resolve(0), 3000);
-      });
+      // 优先：读取用户手动输入的初始步数（只在今天有效）
+      const userBaseline = Number(await prefs.get('stepBaseline', 0));
+      const userBaselineDate = String(await prefs.get('stepBaselineDate', ''));
 
-      // 传感器未就绪 → 返回上次缓存值
-      if (currentSteps === 0) {
-        const lastLog = String(await prefs.get('stepLog', '[]'));
-        if (lastLog !== '[]') {
-          const log: Array<{t: number, s: number}> = JSON.parse(lastLog);
-          if (log.length > 0) {
-            // 返回上次记录的步数值（不至于丢失数据）
-            return Math.max(0, Number(await prefs.get('lastDailySteps', 0)));
-          }
-        }
-        return 0;
+      // 读取传感器
+      const currentSteps = await this.readSensorSteps();
+
+      // 记录时间曲线 log
+      await this.recordStepLog(prefs, now, currentSteps);
+
+      // 有用户输入的初始值 & 没跨天 → 用用户值做基线
+      if (userBaseline > 0 && userBaselineDate === todayStr) {
+        const dailySteps = Math.max(0, currentSteps - userBaseline);
+        await this.saveDailySteps(prefs, dailySteps);
+        return dailySteps;
       }
 
-      // 读取时间曲线 log: [{t: timestamp, s: cumulativeSteps}, ...]
-      const logStr = String(await prefs.get('stepLog', '[]'));
-      let log: Array<{t: number, s: number}> = JSON.parse(logStr);
-
-      // 检测设备重启：当前累计值 < 上次记录的累计值
-      const lastEntry = log.length > 0 ? log[log.length - 1] : null;
-      const rebooted = lastEntry !== null && currentSteps < lastEntry.s;
-
-      if (rebooted) {
-        // 清空旧日志，重新开始记录
-        hilog.warn(0x0000, 'AggregateCard', 'Device reboot detected (current=%{public}d < last=%{public}d), resetting step log',
-          currentSteps, lastEntry.s);
-        log = [];
-      }
-
-      // 追加本次读数
-      log.push({ t: now, s: currentSteps });
-
-      // 保留最近200条（约100小时数据，30分钟一次）
-      if (log.length > 200) log = log.slice(-200);
-      await prefs.put('stepLog', JSON.stringify(log));
-
-      // 找今日基线：今日最早的一条记录
-      let baseline = 0;
-      for (const entry of log) {
-        if (entry.t >= todayStart && entry.s > 0) {
-          baseline = entry.s;
-          break;
-        }
-      }
-
-      // 今日无记录（刚部署或刚重启后的第一个读数）
-      if (baseline === 0 && log.length > 0) {
-        // 用最早的一条记录作基线（第一次读数）
-        baseline = log[0].s;
-      }
-
-      // 兜底：本次读数就是基线（首次记录）
-      if (baseline === 0 || baseline > currentSteps) {
-        baseline = currentSteps;
-      }
-
-      // 保存基线到旧字段（兼容 Index.ets 无需修改）
-      await prefs.put(KEY_STEP_BASELINE, baseline);
-      await prefs.put(KEY_STEP_DATE, new Date().toISOString().slice(0, 10));
-
-      const dailySteps = Math.max(0, currentSteps - baseline);
-      await prefs.put('lastDailySteps', dailySteps);
-      await prefs.flush();
-
-      return dailySteps;
+      // 兜底：时间曲线法（用户没输入初始步数，或者跨天了）
+      return await this.calculateStepFromTimeSeries(prefs, currentSteps, now, todayStr);
     } catch (err) {
       hilog.warn(0x0000, 'AggregateCard', 'Step count calc failed: %{public}s', JSON.stringify(err));
       return 0;
     }
+  }
+
+  // 读取传感器累计步数
+  private async readSensorSteps(): Promise<number> {
+    return new Promise<number>((resolve) => {
+      try {
+        sensor.once(sensor.SensorId.PEDOMETER, (data: sensor.PedometerResponse) => {
+          resolve(data.steps || 0);
+        });
+      } catch (err) {
+        hilog.warn(0x0000, 'AggregateCard', 'Get pedometer failed: %{public}s', JSON.stringify(err));
+        resolve(0);
+      }
+      setTimeout(() => resolve(0), 3000);
+    });
+  }
+
+  // 记录时间曲线
+  private async recordStepLog(prefs: dataPreferences.Preferences, now: number, steps: number): Promise<void> {
+    const logStr = String(await prefs.get('stepLog', '[]'));
+    let log: Array<{t: number, s: number}> = (logStr !== '[]' && logStr.length > 2) ? JSON.parse(logStr) : [];
+
+    // 检测重启：当前值 < 上次值
+    if (log.length > 0 && steps < log[log.length - 1].s) {
+      hilog.warn(0x0000, 'AggregateCard', 'Device reboot detected, resetting step log');
+      log = [];
+    }
+
+    log.push({ t: now, s: steps });
+    if (log.length > 200) log = log.slice(-200);
+    await prefs.put('stepLog', JSON.stringify(log));
+  }
+
+  // 保存今日步数
+  private async saveDailySteps(prefs: dataPreferences.Preferences, dailySteps: number): Promise<void> {
+    await prefs.put('lastDailySteps', dailySteps);
+    await prefs.flush();
+  }
+
+  // 时间曲线法兜底计算
+  private async calculateStepFromTimeSeries(prefs: dataPreferences.Preferences, currentSteps: number, now: number, todayStr: string): Promise<number> {
+    const logStr = String(await prefs.get('stepLog', '[]'));
+    let log: Array<{t: number, s: number}> = (logStr !== '[]' && logStr.length > 2) ? JSON.parse(logStr) : [];
+
+    // 传感器未就绪且有历史数据 → 返回上次值
+    if (currentSteps === 0 && log.length > 1) {
+      const lastDaily = Number(await prefs.get('lastDailySteps', 0));
+      return lastDaily;
+    }
+    if (currentSteps === 0) return 0;
+
+    const todayStart = new Date(todayStr + 'T00:00:00+08:00').getTime();
+
+    // 找今日基线：今日最早的有效记录
+    let baseline = 0;
+    for (const entry of log) {
+      if (entry.t >= todayStart && entry.s > 0) {
+        baseline = entry.s;
+        break;
+      }
+    }
+
+    // 无今日记录 → 用第一条记录
+    if (baseline === 0 && log.length > 0) {
+      baseline = log[0].s;
+    }
+
+    // 兜底：用本次读数作基线（当日首次计算）
+    if (baseline === 0 || baseline > currentSteps) {
+      baseline = currentSteps;
+    }
+
+    const dailySteps = Math.max(0, currentSteps - baseline);
+    await this.saveDailySteps(prefs, dailySteps);
+    return dailySteps;
   }
 
   // 获取日程（从 Preferences 本地存储读取）

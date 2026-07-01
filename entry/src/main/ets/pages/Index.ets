@@ -49,6 +49,7 @@ struct Index {
   @State endMinute: number = 0;
   @State saveStatus: string = '';
   @State events: SavedEvent[] = [];
+  @State initialSteps: string = ''; // 用户手动输入的当日步数初始值
   private calMgr: calendarManager.CalendarManager | null = null;
 
   aboutToAppear(): void {
@@ -184,6 +185,17 @@ struct Index {
       // 只保留最近 50 条
       if (events.length > 50) events = events.slice(-50);
       await prefs.put('savedEvents', JSON.stringify(events));
+
+      // 保存步数初始值（用户手动输入的当日累计步数）
+      const stepsNum = Number(this.initialSteps);
+      if (!isNaN(stepsNum) && stepsNum > 0) {
+        await prefs.put('stepBaseline', stepsNum);
+        await prefs.put('stepBaselineDate', new Date().toISOString().slice(0, 10));
+        await prefs.put('stepLog', JSON.stringify([{ t: Date.now(), s: stepsNum }]));
+        await prefs.put('lastDailySteps', 0);
+        this.initialSteps = ''; // 保存后清空输入框
+      }
+
       await prefs.flush();
     } catch (err) {
       hilog.error(0x0000, 'AggregateCard', 'Save to prefs failed: %{public}s', JSON.stringify(err));
@@ -326,6 +338,18 @@ struct Index {
         .fontColor('#FFFFFF')
         .placeholderColor('rgba(255,255,255,0.35)')
         .onChange((val: string) => { this.title = val; })
+        .margin({ bottom: 12 })
+
+      // 步数初始化（仅首次部署需要，之后自动累计）
+      TextInput({ placeholder: '今日步数（首次部署填当前步数，可不填）', text: this.initialSteps })
+        .width('100%')
+        .height(40)
+        .backgroundColor('rgba(255,255,255,0.06)')
+        .borderRadius(8)
+        .fontColor('#AAAAAA')
+        .placeholderColor('rgba(255,255,255,0.25)')
+        .type(InputType.Number)
+        .onChange((val: string) => { this.initialSteps = val; })
         .margin({ bottom: 12 })
 
       if (this.isAllDay) {
