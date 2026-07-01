@@ -22,6 +22,7 @@ import formBindingData from '@ohos.app.form.formBindingData';
 import formProvider from '@ohos.app.form.formProvider';
 import abilityAccessCtrl, { Permissions } from '@ohos.abilityAccessCtrl';
 import hilog from '@ohos.hilog';
+import sensor from '@ohos.sensor';
 import { BusinessError } from '@ohos.base';
 
 // 本地存储的日程数据结构
@@ -79,6 +80,21 @@ struct Index {
     } catch (err) {
       hilog.warn(0x0000, 'AggregateCard', 'Load events failed: %{public}s', JSON.stringify(err));
     }
+  }
+
+  // 读取传感器累计步数（供步数基线反推使用）
+  private async getSensorCumulative(): Promise<number> {
+    return new Promise<number>((resolve) => {
+      try {
+        sensor.once(sensor.SensorId.PEDOMETER, (data: sensor.PedometerResponse) => {
+          resolve(data.steps || 0);
+        });
+      } catch (err) {
+        hilog.warn(0x0000, 'AggregateCard', 'Get sensor failed: %{public}s', JSON.stringify(err));
+        resolve(0);
+      }
+      setTimeout(() => resolve(0), 3000);
+    });
   }
 
   private async requestAndSaveToCalendar(event: calendarManager.Event): Promise<void> {
@@ -186,14 +202,18 @@ struct Index {
       if (events.length > 50) events = events.slice(-50);
       await prefs.put('savedEvents', JSON.stringify(events));
 
-      // 保存步数初始值（用户手动输入的当日累计步数）
-      const stepsNum = Number(this.initialSteps);
-      if (!isNaN(stepsNum) && stepsNum > 0) {
-        await prefs.put('stepBaseline', stepsNum);
-        await prefs.put('stepBaselineDate', new Date().toISOString().slice(0, 10));
-        await prefs.put('stepLog', JSON.stringify([{ t: Date.now(), s: stepsNum }]));
-        await prefs.put('lastDailySteps', 0);
-        this.initialSteps = ''; // 保存后清空输入框
+      // 保存步数初始值（用户手动输入的"当日当前步数"）
+      const userDailySteps = Number(this.initialSteps);
+      if (!isNaN(userDailySteps) && userDailySteps > 0) {
+        // 反推基线: 传感器累计 - 用户走的步数 = 今日0点的传感器值
+        const sensorSteps = await this.getSensorCumulative();
+        if (sensorSteps > 0) {
+          const baseline = sensorSteps - userDailySteps;
+          await prefs.put('stepBaseline', Math.max(0, baseline));
+          await prefs.put('stepBaselineDate', new Date().toISOString().slice(0, 10));
+          await prefs.put('lastDailySteps', userDailySteps);
+        }
+        this.initialSteps = '';
       }
 
       await prefs.flush();
